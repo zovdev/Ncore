@@ -188,6 +188,41 @@ class Auth:
             b = int.from_bytes(os.urandom(256), "big")
             g_b = pow(g, b, dh_prime).to_bytes(256, "big")
 
+            g_a = int.from_bytes(server_dh_inner_data.g_a, "big")
+            auth_key = pow(g_a, b, dh_prime).to_bytes(256, "big")
+            server_nonce = server_nonce.to_bytes(16, "little", signed=True)
+
+            try:
+                if not dh_prime == 25135566567101483196994790440833279750474660393232382279277736257066266618532493517139001963526957179514521981877335815379755618191324858392834843718048308951653115284529736874534289456833723962912807104017411854314007953484461899139734367756070456068592886771130491355511301923675421649355211882120329692353507392677087555292357140606251171702417804959957862991259464749806480821163999054978911727901705780417863120490095024926067731615229486812312187386108568833026386220686253160504779704721744600638258183939573405528962511242337923530869616215532193967628076922234051908977996352800560160181197923404454023908443:
+                    raise ValueError("Ошибка безопасности dh_prime(0)")
+                if not 1 < g < dh_prime - 1:
+                    raise ValueError("Ошибка безопасности dh_prime(1)")
+                if not 1 < g_a < dh_prime - 1:
+                    raise ValueError("Ошибка безопасности dh_prime(2)")
+                g_b_tmp = int.from_bytes(g_b, "big")
+                if not 1 < g_b_tmp < dh_prime - 1:
+                    raise ValueError("Ошибка безопасности dh_prime(3)")
+                check = 1751908409537131537220509645351687597690304110853111572994449976845956819751541616602568796259317428464425605223064365804210081422215355425149431390635151955247955156636234741221447435733643262808668929902091770092492911737768377135426590363166295684370498604708288556044687341394398676292971255828404734517580702346564613427770683056761383955397564338690628093211465848244049196353703022640400205739093118270803778352768276670202698397214556629204420309965547056893233608758387329699097930255380715679250799950923553703740673620901978370802540218870279314810722790539899334271514365444369275682816
+                if not check < g_a < dh_prime - check:
+                    raise ValueError("Ошибка безопасности dh_prime(4)")
+                if not check < g_b_tmp < dh_prime - check:
+                    raise ValueError("Ошибка безопасности dh_prime(5)")
+
+                answer = server_dh_inner_data.write()
+                if not answer_with_hash[:20] == sha1(answer).digest():
+                    raise ValueError("Ошибка безопасности answer_with_hash")
+
+                if not nonce == res_pq.nonce:
+                    raise ValueError("Ошибка безопасности nonce(0)")
+                if not nonce == server_dh_params.nonce:
+                    raise ValueError("Ошибка безопасности nonce(1)")
+                server_nonce = int.from_bytes(server_nonce, "little", signed=True)
+                if not server_nonce == server_dh_params.server_nonce:
+                    raise ValueError("Ошибка безопасности server_nonce(0)")
+            except ValueError as ex:
+                self.client.error(f"Повторное получение ключа. Ошибка -> {ex}")
+                continue
+
             retry_id = 0
 
             data = ClientDHInnerData(
@@ -209,43 +244,13 @@ class Auth:
                 ).write()
             )
 
-            g_a = int.from_bytes(server_dh_inner_data.g_a, "big")
-            auth_key = pow(g_a, b, dh_prime).to_bytes(256, "big")
-            server_nonce = server_nonce.to_bytes(16, "little", signed=True)
-
             try:
-                if not dh_prime == 25135566567101483196994790440833279750474660393232382279277736257066266618532493517139001963526957179514521981877335815379755618191324858392834843718048308951653115284529736874534289456833723962912807104017411854314007953484461899139734367756070456068592886771130491355511301923675421649355211882120329692353507392677087555292357140606251171702417804959957862991259464749806480821163999054978911727901705780417863120490095024926067731615229486812312187386108568833026386220686253160504779704721744600638258183939573405528962511242337923530869616215532193967628076922234051908977996352800560160181197923404454023908443:
-                    raise ValueError("Ошибка безопасности dh_prime(0)")
-                if not 1 < g < dh_prime - 1:
-                    raise ValueError("Ошибка безопасности dh_prime(1)")
-                if not 1 < g_a < dh_prime - 1:
-                    raise ValueError("Ошибка безопасности dh_prime(2)")
-                g_b = int.from_bytes(g_b, "big")
-                if not 1 < g_b < dh_prime - 1:
-                    raise ValueError("Ошибка безопасности dh_prime(3)")
-                check = 1751908409537131537220509645351687597690304110853111572994449976845956819751541616602568796259317428464425605223064365804210081422215355425149431390635151955247955156636234741221447435733643262808668929902091770092492911737768377135426590363166295684370498604708288556044687341394398676292971255828404734517580702346564613427770683056761383955397564338690628093211465848244049196353703022640400205739093118270803778352768276670202698397214556629204420309965547056893233608758387329699097930255380715679250799950923553703740673620901978370802540218870279314810722790539899334271514365444369275682816
-                if not check < g_a < dh_prime - check:
-                    raise ValueError("Ошибка безопасности dh_prime(4)")
-                if not check < g_b < dh_prime - check:
-                    raise ValueError("Ошибка безопасности dh_prime(5)")
-
-                answer = server_dh_inner_data.write()
-                if not answer_with_hash[:20] == sha1(answer).digest():
-                    raise ValueError("Ошибка безопасности answer_with_hash")
-
-                if not nonce == res_pq.nonce:
-                    raise ValueError("Ошибка безопасности nonce(0)")
-                if not nonce == server_dh_params.nonce:
-                    raise ValueError("Ошибка безопасности nonce(1)")
-                server_nonce = int.from_bytes(server_nonce, "little", signed=True)
-                if not server_nonce == server_dh_params.server_nonce:
-                    raise ValueError("Ошибка безопасности server_nonce(0)")
                 if not nonce == set_client_dh_params_answer.nonce:
                     raise ValueError("Ошибка безопасности nonce(2)")
                 if not server_nonce == set_client_dh_params_answer.server_nonce:
                     raise ValueError("Ошибка безопасности server_nonce(1)")
             except ValueError as ex:
-                self.client.error(f"Повторное получение ключа. Ошбика -> {ex}")
+                self.client.error(f"Повторное получение ключа. Ошибка -> {ex}")
                 continue
 
             self.client.storage["auth_key"] = auth_key
