@@ -24,5 +24,5 @@ class Client(BaseClient, Methods):
 
 parser = TLParser()
 
-__version__ = "0.9.888"
+__version__ = "0.9.889"
 __all__ = ["Client", "Router", "parser"]
