@@ -114,20 +114,20 @@ class BaseClient:
         self._pre_middleware = obj
 
     async def handle_updates(self, message):
-        if self._pre_middleware is not None:
-            if await self._pre_middleware(message) is False:
-                return
-
         obj_type = message["_"]
         if obj_type in {"updates", "updatesCombined"}:
-            [
+            for update in message["updates"]:
+                if update["_"] not in self.router._routes:
+                    continue
                 self.loop.create_task(self.router._process_update(update, full_context=message, middle=self._pre_middleware))
-                for update in message["updates"]
-            ]
         elif obj_type == "updateShort":
-            self.loop.create_task(self.router._process_update(message["update"], full_context=message, middle=self._pre_middleware))
+            if message["update"]["_"] not in self.router._routes:
+                return
+            await self.router._process_update(message["update"], full_context=message, middle=self._pre_middleware)
         else:
-            self.loop.create_task(self.router._process_update(message, full_context=message, middle=self._pre_middleware))
+            if message["_"] not in self.router._routes:
+                return
+            await self.router._process_update(message, full_context=message, middle=self._pre_middleware)
 
     async def invoke(self, query: TLMethod[ReturnT], timeout=15, retrying=3, retry_delay=1.5) -> ReturnT:
         session = self.session

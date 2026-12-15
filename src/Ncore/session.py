@@ -72,7 +72,7 @@ class Session:
     def server_time(self):
         return time.time() + (self.time_offset or 0)
 
-    async def handle_message(self, msg):
+    def handle_message(self, msg):
         if msg.seq_no % 2 != 0:
             if msg.msg_id in self.pending_acks:
                 return
@@ -80,7 +80,7 @@ class Session:
                 self.pending_acks.add(msg.msg_id)
 
         if self.ignore_error > 10:
-            return await self.stop()
+            return self.loop.create_task(self.stop())
 
         time_diff = msg.msg_id - self.msg_factory.get_msg_id()
 
@@ -111,17 +111,13 @@ class Session:
             msg_id = msg.body["bad_msg_id"]
         else:
             self.loop.create_task(self.client.handle_updates(msg.body))
+            return
 
         if msg_id in self.wait_packet:
             self.wait_packet[msg_id].set_result(msg.body)
 
     async def handle_packet(self, packet):
         try:
-            # data = await self.loop.run_in_executor(
-            #     self.pool_executor,
-            #     self.connection.unpack,
-            #     packet
-            # )
             data = self.connection.unpack(packet)
         except Exception as ex:
             self.client.error(ex)
@@ -133,16 +129,14 @@ class Session:
 
         if data.body["_"] == "msgContainer":
             for msg in data.body["messages"]:
-                self.loop.create_task(self.handle_message(msg))
+                self.handle_message(msg)
         else:
-            self.loop.create_task(self.handle_message(data))
+            self.handle_message(data)
 
         if len(self.pending_acks) > 10:
-            await self.send({
-                "_": "msgsAck",
-                "msg_ids": list(self.pending_acks)
-            }, False)
+            ids = list(self.pending_acks)
             self.pending_acks.clear()
+            await self.send({"_": "msgsAck", "msg_ids": ids}, False)
 
     async def recv_worker(self):
         while True:
@@ -189,11 +183,7 @@ class Session:
         if response:
             self.wait_packet[message.msg_id] = self.loop.create_future()
 
-        data = await self.loop.run_in_executor(
-            self.pool_executor,
-            self.connection.pack,
-            message
-        )
+        data = self.connection.pack(message)
 
         try:
             await self.connection.send(data)
@@ -247,11 +237,7 @@ class Session:
                         body=container
                     )
 
-                data = await self.loop.run_in_executor(
-                    self.pool_executor,
-                    self.connection.pack,
-                    message_to_send
-                )
+                data = self.connection.pack(message_to_send)
 
                 if self._state in {1, 2}:
                     await self.connection.send(data)
