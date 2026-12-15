@@ -297,7 +297,7 @@ class Session:
                 }
             }, timeout=5)
 
-            if self.connection._isAuth == 1:
+            if self.connection._isAuth == 1 or self.client.storage.get("id") is None:
                 botauth = await self.send({
                     "_": "auth.importBotAuthorization",
                     "flags": 0,
@@ -330,5 +330,7 @@ class Session:
 
             self._state = 2
         except Exception as ex:
-            self._state = 0
+            self._state = 2
+            await self.stop(r=0)
             self.client.error(f"Ошибка запуска сессии -> {ex}")
+            raise

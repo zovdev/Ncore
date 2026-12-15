@@ -2,7 +2,7 @@ name: Build and Publish to PyPI
 
 on:
   push:
-    tags: ['v*']
+    tags: ["v*"]
   workflow_dispatch:
 
 jobs:
@@ -10,6 +10,7 @@ jobs:
     name: Build wheels on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
 
@@ -18,7 +19,7 @@ jobs:
 
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.x"
+          python-version: "3.13"
 
       - name: Install cibuildwheel
         run: python -m pip install cibuildwheel==3.3.0
@@ -27,7 +28,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .ccache
-          key: ccache-${{ matrix.os }}-${{ hashFiles('src/Ncore/*.cpp', 'src/Ncore/*.h') }}
+          key: ccache-${{ matrix.os }}-${{ hashFiles('src/Ncore/modules/**/*.pyx', 'src/Ncore/modules/**/*.c', 'setup.py') }}
           restore-keys: |
             ccache-${{ matrix.os }}-
 
@@ -35,7 +36,7 @@ jobs:
         run: python -m cibuildwheel --output-dir wheelhouse
         env:
           CIBW_ENABLE: "cpython-prerelease cpython-freethreading"
-          CIBW_PROJECT_REQUIRES_PYTHON: ">=3.10"
+          CIBW_REQUIRES_PYTHON: ">=3.10"
           CIBW_ENVIRONMENT_LINUX: "CCACHE_DIR=/project/.ccache PATH=/usr/lib/ccache:$PATH"
           CIBW_BEFORE_BUILD_LINUX: "yum install -y ccache || apt-get install -y ccache || apk add ccache"
           CIBW_ENVIRONMENT_WINDOWS: "CCACHE_DIR=.\\.ccache"
@@ -50,13 +51,15 @@ jobs:
     name: Make SDist
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v5
-    - name: Build SDist
-      run: pipx run build --sdist
-    - uses: actions/upload-artifact@v5
-      with:
-        name: sdist
-        path: dist/*.tar.gz
+      - uses: actions/checkout@v5
+
+      - name: Build SDist
+        run: pipx run build --sdist
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: sdist
+          path: dist/*.tar.gz
 
   upload_pypi:
     name: Upload to PyPI
