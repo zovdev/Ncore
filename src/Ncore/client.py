@@ -20,7 +20,7 @@ import msgpack
 
 
 from .router import Router
-from .session import Session
+from .session import Session, BADMSGNOTIFICATIONS
 from .connect import Connect
 from .base import build_object
 from .base.methods import TLMethod, ReturnT
@@ -144,6 +144,16 @@ class BaseClient:
                 result = await session.wait_packet[msg.msg_id]
                 if result is None:
                     raise ValueError("Ошибка отправки invoke. Сервер не ответил.")
+                elif result["_"] == "rpcError":
+                    raise Exception(f"RpcError [{result['error_code']}] - {result['error_message']} (by {query['_']})")
+                elif result["_"] == "badMsgNotification":
+                    if result.error_code in BADMSGNOTIFICATIONS:
+                        self.warn(f"BadMsgNotification [{result['error_code']}] - {BADMSGNOTIFICATIONS[result['error_code']]}")
+                    else:
+                        self.warn(f"BadMsgNotification [{result['error_code']}] - Неизвестный код ошибки")
+                elif result["_"] == "badServerSalt":
+                    self.connection.set_salt(result["new_server_salt"])
+                    return await self.invoke(query, timeout, retrying, retry_delay)
 
                 result = result.get("result", result)
                 if "error_code" in result:
@@ -173,7 +183,10 @@ class BaseClient:
 
     async def stop(self):
         await self.session.stop(r=0)
-        self.stop_event.set()
+        try:
+            self.stop_event.set()
+        except:
+            pass
 
     async def start(
         self,
