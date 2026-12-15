@@ -7,10 +7,8 @@ from Cython.Build import cythonize
 
 if sys.platform == "win32":
     c_args = ["/O2"]
-    cpp_args = ["/std:c++17", "/O2"]
 else:
-    c_args = ["-std=c11", "-O3"]
-    cpp_args = ["-std=c++17", "-O3"]
+    c_args = ["-std=c11", "-O3", "-fno-strict-aliasing"]
 
 module_path = Path("src/Ncore/modules/")
 
@@ -18,9 +16,8 @@ extensions = [
     Extension(
         name="Ncore.tl",
         sources=[str(module_path / "tl" / "tl.pyx")],
-        include_dirs=[str(module_path / "tl")],
-        extra_compile_args=cpp_args,
-        language="c++"
+        extra_compile_args=c_args,
+        language="c",
     ),
     Extension(
         name="Ncore.ncrypto",
@@ -29,4 +26,4 @@ extensions = [
     )
 ]
 
-setup(ext_modules=cythonize(extensions))
+setup(ext_modules=cythonize(extensions, language_level=3))

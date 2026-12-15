@@ -20,7 +20,7 @@ import msgpack
 
 
 from .router import Router
-from .session import Session
+from .session import Session, BADMSGNOTIFICATIONS
 from .connect import Connect
 from .base import build_object
 from .base.methods import TLMethod, ReturnT
@@ -114,20 +114,20 @@ class BaseClient:
         self._pre_middleware = obj
 
     async def handle_updates(self, message):
-        if self._pre_middleware is not None:
-            if await self._pre_middleware(message) is False:
-                return
-
         obj_type = message["_"]
         if obj_type in {"updates", "updatesCombined"}:
-            [
+            for update in message["updates"]:
+                if update["_"] not in self.router._routes:
+                    continue
                 self.loop.create_task(self.router._process_update(update, full_context=message, middle=self._pre_middleware))
-                for update in message["updates"]
-            ]
         elif obj_type == "updateShort":
-            self.loop.create_task(self.router._process_update(message["update"], full_context=message, middle=self._pre_middleware))
+            if message["update"]["_"] not in self.router._routes:
+                return
+            await self.router._process_update(message["update"], full_context=message, middle=self._pre_middleware)
         else:
-            self.loop.create_task(self.router._process_update(message, full_context=message, middle=self._pre_middleware))
+            if message["_"] not in self.router._routes:
+                return
+            await self.router._process_update(message, full_context=message, middle=self._pre_middleware)
 
     async def invoke(self, query: TLMethod[ReturnT], timeout=15, retrying=3, retry_delay=1.5) -> ReturnT:
         session = self.session
@@ -144,6 +144,16 @@ class BaseClient:
                 result = await session.wait_packet[msg.msg_id]
                 if result is None:
                     raise ValueError("Ошибка отправки invoke. Сервер не ответил.")
+                elif result["_"] == "rpc_error":
+                    raise Exception(f"RpcError [{result['error_code']}] - {result['error_message']} (by {query['_']})")
+                elif result["_"] == "bad_msg_notification":
+                    if result["error_code"] in BADMSGNOTIFICATIONS:
+                        self.warn(f"BadMsgNotification [{result['error_code']}] - {BADMSGNOTIFICATIONS[result['error_code']]}")
+                    else:
+                        self.warn(f"BadMsgNotification [{result['error_code']}] - Неизвестный код ошибки")
+                elif result["_"] == "bad_server_salt":
+                    self.connection.set_salt(result["new_server_salt"])
+                    return await self.invoke(query, timeout, retrying, retry_delay)
 
                 result = result.get("result", result)
                 if "error_code" in result:
@@ -173,7 +183,10 @@ class BaseClient:
 
     async def stop(self):
         await self.session.stop(r=0)
-        self.stop_event.set()
+        try:
+            self.stop_event.set()
+        except:
+            pass
 
     async def start(
         self,
@@ -195,7 +208,7 @@ class BaseClient:
         self.session = Session(self)
 
         await self.session.start()
-        await self.session.send({"_": "getState"})
+        await self.session.send({"_": "updates.getState"})
 
     def run(
         self,

@@ -16,11 +16,10 @@ import time
 import struct
 import asyncio
 from collections import deque
-from concurrent.futures import ThreadPoolExecutor
 
 import Ncore
 from .utils import MsgFactory
-from .tl_object import CoreMessage, MsgContainer
+from .tl import CoreMessage, MsgContainer
 
 
 BADMSGNOTIFICATIONS = {
@@ -39,23 +38,23 @@ BADMSGNOTIFICATIONS = {
 
 TIME_DIFF_30_SEC = 30 * 4294967296
 TIME_DIFF_5_MIN = -300 * 4294967296
+TL_LAYER = 237
 
 
 class Session:
     __slots__ = (
         "client", "loop",
-        "msg_factory", "connection", "pool_executor",
+        "msg_factory", "connection",
         "_state", "_start_config", "_batch_list", "_batch_event",
         "ignore_error", "wait_packet", "time_offset", "pending_acks", "recent_msg_ids",
-        "_recv_task", "_batch_task", "_ping_task"
+        "_recv_task", "_batch_task", "_ping_task",
     )
 
-    def __init__(self, client: "Ncore.client.BaseClient", mt_workers=2):
+    def __init__(self, client: "Ncore.client.BaseClient"):
         self.client = client
         self.loop = client.loop
 
         self.msg_factory = MsgFactory(self)
-        self.pool_executor = ThreadPoolExecutor(max_workers=mt_workers)
         self.connection = self.client.connection
 
         self._state = 0
@@ -72,7 +71,7 @@ class Session:
     def server_time(self):
         return time.time() + (self.time_offset or 0)
 
-    async def handle_message(self, msg):
+    def handle_message(self, msg):
         if msg.seq_no % 2 != 0:
             if msg.msg_id in self.pending_acks:
                 return
@@ -80,7 +79,7 @@ class Session:
                 self.pending_acks.add(msg.msg_id)
 
         if self.ignore_error > 10:
-            return await self.stop()
+            return self.loop.create_task(self.stop())
 
         time_diff = msg.msg_id - self.msg_factory.get_msg_id()
 
@@ -97,31 +96,27 @@ class Session:
             self.ignore_error += 1
             return
 
-        if msg.body["_"] == "newSessionCreated":
-            self.client.info("NewSessionCreated")
+        if msg.body["_"] == "new_session_created":
+            self.client.info("New session created")
             return
 
         msg_id = None
 
-        if msg.body["_"] in {"rpcResult", "futureSalts"}:
+        if msg.body["_"] in {"rpc_result", "future_salts"}:
             msg_id = msg.body["req_msg_id"]
         elif msg.body["_"] == "pong":
             msg_id = msg.body["msg_id"]
-        elif msg.body["_"] in {"badMsgNotification", "badServerSalt"}:
+        elif msg.body["_"] in {"bad_msg_notification", "bad_server_salt"}:
             msg_id = msg.body["bad_msg_id"]
         else:
             self.loop.create_task(self.client.handle_updates(msg.body))
+            return
 
         if msg_id in self.wait_packet:
             self.wait_packet[msg_id].set_result(msg.body)
 
     async def handle_packet(self, packet):
         try:
-            # data = await self.loop.run_in_executor(
-            #     self.pool_executor,
-            #     self.connection.unpack,
-            #     packet
-            # )
             data = self.connection.unpack(packet)
         except Exception as ex:
             self.client.error(ex)
@@ -131,18 +126,16 @@ class Session:
         if self.time_offset is None or abs(new_offset - self.time_offset) > 5:
             self.time_offset = new_offset
 
-        if data.body["_"] == "msgContainer":
+        if data.body["_"] == "msg_container":
             for msg in data.body["messages"]:
-                self.loop.create_task(self.handle_message(msg))
+                self.handle_message(msg)
         else:
-            self.loop.create_task(self.handle_message(data))
+            self.handle_message(data)
 
         if len(self.pending_acks) > 10:
-            await self.send({
-                "_": "msgsAck",
-                "msg_ids": list(self.pending_acks)
-            }, False)
+            ids = list(self.pending_acks)
             self.pending_acks.clear()
+            await self.send({"_": "msgs_ack", "msg_ids": ids}, False)
 
     async def recv_worker(self):
         while True:
@@ -174,7 +167,7 @@ class Session:
             await asyncio.sleep(20)
             try:
                 await self.send({
-                    "_": "pingDelayDisconnect",
+                    "_": "ping_delay_disconnect",
                     "ping_id": self.msg_factory.get_msg_id(),
                     "disconnect_delay": 25
                 }, False)
@@ -189,11 +182,7 @@ class Session:
         if response:
             self.wait_packet[message.msg_id] = self.loop.create_future()
 
-        data = await self.loop.run_in_executor(
-            self.pool_executor,
-            self.connection.pack,
-            message
-        )
+        data = self.connection.pack(message)
 
         try:
             await self.connection.send(data)
@@ -207,16 +196,15 @@ class Session:
         result = await self.wait_packet[message.msg_id]
 
         if result is None:
-            self.client.error("Время запроса вышло")
-            raise TimeoutError("Время запроса вышло")
-        elif result["_"] == "rpcError":
+            raise ValueError("Ошибка отправки. Сервер не ответил.")
+        elif result["_"] == "rpc_error":
             raise Exception(f"RpcError [{result['error_code']}] - {result['error_message']} (by {body['_']})")
-        elif result["_"] == "badMsgNotification":
-            if result.error_code in BADMSGNOTIFICATIONS:
+        elif result["_"] == "bad_msg_notification":
+            if result["error_code"] in BADMSGNOTIFICATIONS:
                 self.client.warn(f"BadMsgNotification [{result['error_code']}] - {BADMSGNOTIFICATIONS[result['error_code']]}")
             else:
                 self.client.warn(f"BadMsgNotification [{result['error_code']}] - Неизвестный код ошибки")
-        elif result["_"] == "badServerSalt":
+        elif result["_"] == "bad_server_salt":
             self.connection.set_salt(result["new_server_salt"])
             return await self.send(body, response, timeout)
 
@@ -242,16 +230,12 @@ class Session:
                     container = MsgContainer(batch).write()
                     message_to_send = CoreMessage(
                         msg_id=self.msg_factory.get_msg_id(),
-                        seq_no=self.msg_factory.get_seq_no({"_": "msgContainer"}),
+                        seq_no=self.msg_factory.get_seq_no({"_": "msg_container"}),
                         length=len(container),
                         body=container
                     )
 
-                data = await self.loop.run_in_executor(
-                    self.pool_executor,
-                    self.connection.pack,
-                    message_to_send
-                )
+                data = self.connection.pack(message_to_send)
 
                 if self._state in {1, 2}:
                     await self.connection.send(data)
@@ -267,15 +251,15 @@ class Session:
 
         try:
             self._recv_task.cancel()
-        except:
+        except Exception:
             pass
         try:
             self._batch_task.cancel()
-        except:
+        except Exception:
             pass
         try:
             self._ping_task.cancel()
-        except:
+        except Exception:
             pass
 
         self.connection.disconnect()
@@ -302,18 +286,18 @@ class Session:
 
             await self.send({
                 "_": "invokeWithLayer",
-                "layer": 223,
+                "layer": TL_LAYER,
                 "query": {
                     "_": "initConnection",
                     "api_id": self.client.api_id,
                     **self.client._init_config,
                     "query": {
-                        "_": "getConfig"
+                        "_": "help.getConfig"
                     }
                 }
             }, timeout=5)
 
-            if self.connection._isAuth == 1:
+            if self.connection._isAuth == 1 or self.client.storage.get("id") is None:
                 botauth = await self.send({
                     "_": "auth.importBotAuthorization",
                     "flags": 0,
@@ -327,7 +311,7 @@ class Session:
 
                 botauth = botauth["result"]
 
-                if botauth["_"] == "rpcError":
+                if botauth["_"] == "rpc_error":
                     if "USER_MIGRATE_" in botauth["error_message"]:
                         self.client.storage["dc_id"] = int(botauth["error_message"][-1])
                         self.client.storage["auth_key"] = None
@@ -335,7 +319,7 @@ class Session:
                         await self.stop()
                         return
 
-                    raise ValueError(f"rpcError ({botauth['error_code']}) {botauth['error_message']}")
+                    raise ValueError(f"RpcError ({botauth['error_code']}) {botauth['error_message']}")
 
                 self.client.storage["id"] = botauth["user"]["id"]
                 self.client.storage["first_name"] = botauth["user"]["first_name"]
@@ -346,5 +330,7 @@ class Session:
 
             self._state = 2
         except Exception as ex:
-            self._state = 0
+            self._state = 2
+            await self.stop(r=0)
             self.client.error(f"Ошибка запуска сессии -> {ex}")
+            raise

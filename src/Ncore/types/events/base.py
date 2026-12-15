@@ -226,7 +226,7 @@ class NcoreUpdateBotChatInviteRequester(UpdateBotChatInviteRequester):
         peer = self._get_peer_chat()
         cid = self._get_peer_user()
 
-        return self.client.invoke(
+        return await self.client.invoke(
             {
                 "_": "messages.hideChatJoinRequest",
                 "peer": peer,
@@ -235,11 +235,11 @@ class NcoreUpdateBotChatInviteRequester(UpdateBotChatInviteRequester):
             }
         )
 
-    async def depproved(self):
+    async def declined(self):
         peer = self._get_peer_chat()
         cid = self._get_peer_user()
 
-        return self.client.invoke(
+        return await self.client.invoke(
             {
                 "_": "messages.hideChatJoinRequest",
                 "peer": peer,

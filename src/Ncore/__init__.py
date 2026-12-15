@@ -14,7 +14,7 @@
 
 from .methods import Methods
 from .client import BaseClient
-from .tl_object import parser
+from .tl import TLParser
 from .router import Router
 
 
@@ -22,5 +22,7 @@ class Client(BaseClient, Methods):
     ...
 
 
-__version__ = "0.9.865"
+parser = TLParser()
+
+__version__ = "0.9.888"
 __all__ = ["Client", "Router", "parser"]

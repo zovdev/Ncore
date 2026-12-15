@@ -21,7 +21,6 @@ import secrets
 import asyncio
 
 from os import urandom
-from io import BytesIO
 from base64 import b64encode
 from random import choice
 from hashlib import sha1, sha256
@@ -29,7 +28,7 @@ from urllib.parse import urlparse
 
 
 from .utils import Auth
-from .tl_object import CoreMessage
+from .tl import CoreMessage
 from .ncrypto import AesIge256, AesCtr256
 from .webproxy import WebProxyTransport, WebProxySocket
 
@@ -127,7 +126,7 @@ class Connect:
         self._isAuth = 0
         self._wp_transport = None
 
-        self.salt = struct.pack("<Q", 0)
+        self.salt = struct.pack("<q", 0)
         self.session_id = urandom(8)
         self.send = self._send
         self.recv = self._recv
@@ -153,7 +152,7 @@ class Connect:
         self.__ak_96128 = self.auth_key[96:128]
 
     def set_salt(self, value):
-        self.salt = struct.pack("<Q", value)
+        self.salt = struct.pack("<q", value)
 
     def kdf_pack(self, msg_key):
         h_a = sha256(msg_key)
@@ -208,7 +207,7 @@ class Connect:
         if msg_key != hm.digest()[8:24]:
             raise ValueError("Ошибка безопасности не верный msg_key")
 
-        message = CoreMessage.read(BytesIO(data[8:]))
+        message = CoreMessage.read(data, 8)
         payload_len = len(decrypted_data) - 32
         if not 12 <= (payload_len - message.length) <= 1024 or payload_len % 4 != 0 or message.msg_id % 2 == 0:
             raise ValueError("Ошибка безопасности padding/length/msg_id")
@@ -218,7 +217,7 @@ class Connect:
     def disconnect(self):
         try:
             self.sock.close()
-        except:
+        except Exception:
             pass
         self._state = 0
 

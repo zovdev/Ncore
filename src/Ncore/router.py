@@ -199,8 +199,9 @@ class Router:
         del self._raw_registrations
 
     async def _process_update(self, update, full_context, middle=None):
-        if update["_"] not in self._routes:
-            return False
+        _current_client.set(self.client)
+        _current_raw.set(full_context)
+        _current_middle.set(middle)
  
         node = self._routes[update["_"]]
 
@@ -208,10 +209,6 @@ class Router:
             for meta in node.generic_handlers:
                 if meta.custom_filter and not await meta.custom_filter(full_context):
                     continue
-
-                _current_client.set(self.client)
-                _current_raw.set(full_context)
-                _current_middle.set(middle)
 
                 await meta.func(EVENT_ROUTER.get(update["_"], NcoreRawUpdate)(**update))
             return True
@@ -228,10 +225,6 @@ class Router:
             return False
 
         if meta.arg_instructions is None:
-            _current_client.set(self.client)
-            _current_raw.set(full_context)
-            _current_middle.set(middle)
-
             await meta.func(EVENT_ROUTER.get(update["_"], NcoreRawUpdate)(**update))
             return True
 
@@ -239,10 +232,6 @@ class Router:
         for g_idx, arg_name, conv in meta.arg_instructions:
             val = match.group(g_idx)
             kwargs[arg_name] = None if val is None else conv(val)
-
-        _current_client.set(self.client)
-        _current_raw.set(full_context)
-        _current_middle.set(middle)
 
         await meta.func(EVENT_ROUTER.get(update["_"], NcoreRawUpdate)(**update), **kwargs)
         return True
