@@ -16,7 +16,6 @@ import time
 import struct
 import asyncio
 from collections import deque
-from concurrent.futures import ThreadPoolExecutor
 
 import Ncore
 from .utils import MsgFactory
@@ -44,18 +43,17 @@ TIME_DIFF_5_MIN = -300 * 4294967296
 class Session:
     __slots__ = (
         "client", "loop",
-        "msg_factory", "connection", "pool_executor",
+        "msg_factory", "connection",
         "_state", "_start_config", "_batch_list", "_batch_event",
         "ignore_error", "wait_packet", "time_offset", "pending_acks", "recent_msg_ids",
-        "_recv_task", "_batch_task", "_ping_task"
+        "_recv_task", "_batch_task", "_ping_task",
     )
 
-    def __init__(self, client: "Ncore.client.BaseClient", mt_workers=2):
+    def __init__(self, client: "Ncore.client.BaseClient"):
         self.client = client
         self.loop = client.loop
 
         self.msg_factory = MsgFactory(self)
-        self.pool_executor = ThreadPoolExecutor(max_workers=mt_workers)
         self.connection = self.client.connection
 
         self._state = 0
@@ -197,8 +195,7 @@ class Session:
         result = await self.wait_packet[message.msg_id]
 
         if result is None:
-            self.client.error("Время запроса вышло")
-            raise TimeoutError("Время запроса вышло")
+            raise ValueError("Ошибка отправки. Сервер не ответил.")
         elif result["_"] == "rpcError":
             raise Exception(f"RpcError [{result['error_code']}] - {result['error_message']} (by {body['_']})")
         elif result["_"] == "badMsgNotification":
@@ -253,15 +250,15 @@ class Session:
 
         try:
             self._recv_task.cancel()
-        except:
+        except Exception:
             pass
         try:
             self._batch_task.cancel()
-        except:
+        except Exception:
             pass
         try:
             self._ping_task.cancel()
-        except:
+        except Exception:
             pass
 
         self.connection.disconnect()

@@ -218,7 +218,7 @@ class Connect:
     def disconnect(self):
         try:
             self.sock.close()
-        except:
+        except Exception:
             pass
         self._state = 0
 
