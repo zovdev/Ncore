@@ -16,32 +16,16 @@ import os
 import time
 import struct
 
-from io import BytesIO
 from hashlib import sha1
 
 
 from . import rsa
 from .ncrypto import AesIge256
-from .tl_object import (
-    CoreMessage, parser,
-    PQInnerData, ReqPqMulti, ReqDHParams, ServerDHInnerData, ClientDHInnerData,
-    SetClientDHParams, ResPQ, ServerDHParamsOk, ServerDHParamsFail, DhGenOk
-)
+from .tl import get_tl_object, CoreMessage, pack as tlpack
 
 
-def get_tl_object(data):
-    cid = data[0:4]
-
-    if cid == b"c$\x16\x05": # ResPQ 0x05162463
-        return ResPQ.read(BytesIO(data[4:]))
-    if cid == b"\\\x07\xe8\xd0": # ServerDHParamsOk 0xd0e8075c
-        return ServerDHParamsOk.read(BytesIO(data[4:]))
-    if cid == b"]\x04\xcby": # ServerDHParamsFail 0x79cb045d
-        return ServerDHParamsFail.read(BytesIO(data[4:]))
-    if cid == b"4\xf7\xcb;": # DhGenOk 0x3bcbf734
-        return DhGenOk.read(BytesIO(data[4:]))
-
-    raise ValueError(f"Не известный конструктор {cid}")
+def _b(value):
+    return value if isinstance(value, bytes) else value.encode("utf-8")
 
 
 class MsgFactory:
@@ -63,7 +47,7 @@ class MsgFactory:
         return msg_id
 
     def get_seq_no(self, body: dict):
-        if body["_"] in {"ping", "msgsAck", "msgContainer", "msgCopy", "gzipPacked"}:
+        if body["_"] in {"ping", "msgs_ack", "msg_container", "msg_copy", "gzip_packed", "ping_delay_disconnect"}:
             seq_no = self._content_messages * 2
         else:
             seq_no = self._content_messages * 2 + 1
@@ -75,7 +59,7 @@ class MsgFactory:
         msg_id = self.get_msg_id()
         seq_no = self.get_seq_no(body)
 
-        body_bytes = parser.pack(body)
+        body_bytes = tlpack(body)
 
         return CoreMessage(msg_id, seq_no, len(body_bytes), body_bytes)
 
@@ -124,52 +108,50 @@ class Auth:
 
             nonce = int.from_bytes(os.urandom(16), "little", signed=True)
             try:
-                res_pq = await self.invoke(ReqPqMulti(nonce=nonce).write())
+                res_pq = await self.invoke(tlpack({"_": "req_pq_multi", "nonce": nonce}))
             except ConnectionAbortedError:
                 continue
 
-            for i in res_pq.server_public_key_fingerprints:
+            for i in res_pq["server_public_key_fingerprints"]:
                 if i in rsa.server_public_keys:
                     public_key_fingerprint = i
                     break
             else:
                 raise KeyError("Серверный ключ не найден")
 
-            pq = int.from_bytes(res_pq.pq, "big")
+            pq = int.from_bytes(_b(res_pq["pq"]), "big")
             g = rsa.decompose(pq)
             p, q = sorted((g, pq // g))
 
-            server_nonce = res_pq.server_nonce
+            server_nonce = res_pq["server_nonce"]
             new_nonce = int.from_bytes(os.urandom(32), "little", signed=True)
 
-            data = PQInnerData(
-                pq=res_pq.pq,
-                p=p.to_bytes(4, "big"),
-                q=q.to_bytes(4, "big"),
-                nonce=nonce,
-                server_nonce=server_nonce,
-                new_nonce=new_nonce,
-            ).write()
+            data = tlpack({"_": "p_q_inner_data", 
+                "pq": _b(res_pq["pq"]),
+                "p": p.to_bytes(4, "big"),
+                "q": q.to_bytes(4, "big"),
+                "nonce": nonce,
+                "server_nonce": server_nonce,
+                "new_nonce": new_nonce,
+            })
 
             sha = sha1(data).digest()
             padding = os.urandom(-(len(data) + len(sha)) % 255)
             encrypted_data = rsa.encrypt(sha + data + padding, public_key_fingerprint)
 
             try:
-                server_dh_params = await self.invoke(
-                    ReqDHParams(
-                        nonce=nonce,
-                        server_nonce=server_nonce,
-                        p=p.to_bytes(4, "big"),
-                        q=q.to_bytes(4, "big"),
-                        public_key_fingerprint=public_key_fingerprint,
-                        encrypted_data=encrypted_data
-                    ).write()
-                )
+                server_dh_params = await self.invoke(tlpack({"_": "req_DH_params",
+                    "nonce": nonce,
+                    "server_nonce": server_nonce,
+                    "p": p.to_bytes(4, "big"),
+                    "q": q.to_bytes(4, "big"),
+                    "public_key_fingerprint": public_key_fingerprint,
+                    "encrypted_data": encrypted_data
+                }))
             except ConnectionAbortedError:
                 continue
 
-            encrypted_answer = server_dh_params.encrypted_answer
+            encrypted_answer = _b(server_dh_params["encrypted_answer"])
 
             server_nonce = server_nonce.to_bytes(16, "little", signed=True)
             new_nonce = new_nonce.to_bytes(32, "little", signed=True)
@@ -180,15 +162,15 @@ class Auth:
             server_nonce = int.from_bytes(server_nonce, "little", signed=True)
 
             answer_with_hash = AesIge256(tmp_aes_key).decrypt(encrypted_answer, tmp_aes_iv)
-            server_dh_inner_data = ServerDHInnerData.read(BytesIO(answer_with_hash[24:]))
+            server_dh_inner_data = get_tl_object(answer_with_hash, 20)
 
-            dh_prime = int.from_bytes(server_dh_inner_data.dh_prime, "big")
+            dh_prime = int.from_bytes(_b(server_dh_inner_data["dh_prime"]), "big")
 
-            g = server_dh_inner_data.g
+            g = server_dh_inner_data["g"]
             b = int.from_bytes(os.urandom(256), "big")
             g_b = pow(g, b, dh_prime).to_bytes(256, "big")
 
-            g_a = int.from_bytes(server_dh_inner_data.g_a, "big")
+            g_a = int.from_bytes(_b(server_dh_inner_data["g_a"]), "big")
             auth_key = pow(g_a, b, dh_prime).to_bytes(256, "big")
             server_nonce = server_nonce.to_bytes(16, "little", signed=True)
 
@@ -208,16 +190,16 @@ class Auth:
                 if not check < g_b_tmp < dh_prime - check:
                     raise ValueError("Ошибка безопасности dh_prime(5)")
 
-                answer = server_dh_inner_data.write()
+                answer = tlpack(server_dh_inner_data)
                 if not answer_with_hash[:20] == sha1(answer).digest():
                     raise ValueError("Ошибка безопасности answer_with_hash")
 
-                if not nonce == res_pq.nonce:
+                if not nonce == res_pq["nonce"]:
                     raise ValueError("Ошибка безопасности nonce(0)")
-                if not nonce == server_dh_params.nonce:
+                if not nonce == server_dh_params["nonce"]:
                     raise ValueError("Ошибка безопасности nonce(1)")
                 server_nonce = int.from_bytes(server_nonce, "little", signed=True)
-                if not server_nonce == server_dh_params.server_nonce:
+                if not server_nonce == server_dh_params["server_nonce"]:
                     raise ValueError("Ошибка безопасности server_nonce(0)")
             except ValueError as ex:
                 self.client.error(f"Повторное получение ключа. Ошибка -> {ex}")
@@ -225,29 +207,27 @@ class Auth:
 
             retry_id = 0
 
-            data = ClientDHInnerData(
-                nonce=nonce,
-                server_nonce=server_nonce,
-                retry_id=retry_id,
-                g_b=g_b
-            ).write()
+            data = tlpack({"_": "client_DH_inner_data",
+                "nonce": nonce,
+                "server_nonce": server_nonce,
+                "retry_id": retry_id,
+                "g_b": g_b
+            })
 
             sha = sha1(data).digest()
             padding = os.urandom(-(len(data) + len(sha)) % 16)
             encrypted_data = AesIge256(tmp_aes_key).encrypt((sha + data + padding), tmp_aes_iv)
 
-            set_client_dh_params_answer = await self.invoke(
-                SetClientDHParams(
-                    nonce=nonce,
-                    server_nonce=server_nonce,
-                    encrypted_data=encrypted_data
-                ).write()
-            )
+            set_client_dh_params_answer = await self.invoke(tlpack({"_": "set_client_DH_params",
+                "nonce": nonce,
+                "server_nonce": server_nonce,
+                "encrypted_data": encrypted_data
+            }))
 
             try:
-                if not nonce == set_client_dh_params_answer.nonce:
+                if not nonce == set_client_dh_params_answer["nonce"]:
                     raise ValueError("Ошибка безопасности nonce(2)")
-                if not server_nonce == set_client_dh_params_answer.server_nonce:
+                if not server_nonce == set_client_dh_params_answer["server_nonce"]:
                     raise ValueError("Ошибка безопасности server_nonce(1)")
             except ValueError as ex:
                 self.client.error(f"Повторное получение ключа. Ошибка -> {ex}")
@@ -256,3 +236,4 @@ class Auth:
             self.client.storage["auth_key"] = auth_key
 
             return auth_key
+        raise ValueError("Ошибка авторизации, auth_key не получен.")

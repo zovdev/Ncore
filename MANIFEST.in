@@ -1,10 +1,15 @@
-recursive-include src/Ncore *.py *.pyx *.pxd *.h *.json
+include LICENSE
+include NOTICE
+include setup.py
+recursive-include src/Ncore *.py *.pyx *.pxd *.h *.tl
 
 global-exclude *.c
 global-exclude *.cpp
 global-exclude *.o
 global-exclude *.so
 global-exclude *.pyd
+
+include src/Ncore/modules/ncrypto/ncrypto_aes.c
 
 prune __pycache__
 global-exclude __pycache__/*

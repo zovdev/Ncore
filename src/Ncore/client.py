@@ -144,14 +144,14 @@ class BaseClient:
                 result = await session.wait_packet[msg.msg_id]
                 if result is None:
                     raise ValueError("Ошибка отправки invoke. Сервер не ответил.")
-                elif result["_"] == "rpcError":
+                elif result["_"] == "rpc_error":
                     raise Exception(f"RpcError [{result['error_code']}] - {result['error_message']} (by {query['_']})")
-                elif result["_"] == "badMsgNotification":
-                    if result.error_code in BADMSGNOTIFICATIONS:
+                elif result["_"] == "bad_msg_notification":
+                    if result["error_code"] in BADMSGNOTIFICATIONS:
                         self.warn(f"BadMsgNotification [{result['error_code']}] - {BADMSGNOTIFICATIONS[result['error_code']]}")
                     else:
                         self.warn(f"BadMsgNotification [{result['error_code']}] - Неизвестный код ошибки")
-                elif result["_"] == "badServerSalt":
+                elif result["_"] == "bad_server_salt":
                     self.connection.set_salt(result["new_server_salt"])
                     return await self.invoke(query, timeout, retrying, retry_delay)
 
@@ -208,7 +208,7 @@ class BaseClient:
         self.session = Session(self)
 
         await self.session.start()
-        await self.session.send({"_": "getState"})
+        await self.session.send({"_": "updates.getState"})
 
     def run(
         self,
