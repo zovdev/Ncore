@@ -583,7 +583,7 @@ cdef int _ss_parse_decl(ScanState* st) nogil:
     if st.data[st.pos] == '-':
         p = st.pos
         line_end = p
-        while line_end < st.size and st.data[line_end] != '\n':
+        while line_end < st.size and st.data[line_end] != '\n' and st.data[line_end] != '\r':
             line_end += 1
         if line_end - p == 15 and memcmp(st.data + p, "---functions---", 15) == 0:
             st.is_func = 1
